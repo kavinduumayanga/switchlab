@@ -75,7 +75,8 @@ h2, dt { font-size: 17px; color: var(--label); font-weight: 500; margin: 0 }
 dl { display: grid; grid-template-columns: 45% 55%; margin: 0; padding: 8px 0 }
 dl div { margin: 0 30px; padding: 20px 0; display: flex; justify-content: space-between; gap: 10px; align-items: center }
 dl div:nth-child(2) { grid-area: 2 / 1 }
-dl div:nth-child(even) { border-top: 1px solid var(--border) }
+dl div:last-child { grid-column: 1 / -1 }
+dl div:nth-child(even), dl div:last-child { border-top: 1px solid var(--border) }
 dd { margin: 0; text-align: right; font: 17px ui-monospace, monospace; overflow-wrap: anywhere }
 dt svg { flex: none; color: #869bb9 }
 @media (max-width: 1050px) {

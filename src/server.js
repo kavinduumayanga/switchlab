@@ -32,6 +32,7 @@ function createApp(config = readConfig()) {
   app.get('/api/version', (req, res) => {
     res.json({
       ...snapshot(),
+      platform: config.platform,
       gitCommit: config.gitCommit,
       buildNumber: config.buildNumber,
       status: 'healthy',

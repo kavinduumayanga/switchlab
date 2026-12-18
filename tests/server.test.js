@@ -15,7 +15,7 @@ async function serve(t, env = {}) {
 
 test('default configuration', () => {
   assert.deepEqual(readConfig({}), {
-    port: 8080, version: '1.0.0', environment: 'blue',
+    port: 8080, platform: 'Local', version: '1.0.0', environment: 'blue',
     gitCommit: 'local', buildNumber: 'local', faultMode: false,
   });
   assert.equal(readConfig({ PORT: '4000' }).port, 4000);
@@ -74,7 +74,7 @@ for (const [release, version, environment, code] of [
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const data = await response.json();
     assert.deepEqual(data, {
-      name: 'SwitchLab', version, environment, gitCommit: 'acf001', buildNumber: '51',
+      name: 'SwitchLab', platform: 'Local', version, environment, gitCommit: 'acf001', buildNumber: '51',
       status: 'healthy',
       serverTimestamp: new Date(data.serverTimestamp).toISOString(),
       uptimeSeconds: data.uptimeSeconds,
@@ -120,4 +120,43 @@ test('fault mode controls reports independently of release colour', async t => {
   const get = await serve(t, { FAULT_MODE: 'true' });
   assert.equal((await get('/api/report')).status, 500);
   assert.equal((await get('/api/version')).status, 200);
+});
+
+const packaged = {
+  APP_VERSION: '2.0.0', APP_ENVIRONMENT: 'green', FAULT_MODE: 'false',
+  GIT_COMMIT: 'a'.repeat(40), BUILD_NUMBER: '123',
+};
+
+test('release metadata requires exactly five valid string fields', () => {
+  const { validateMetadata } = require('../src/config');
+  assert.deepEqual(validateMetadata(packaged), packaged);
+  for (const key of Object.keys(packaged)) {
+    const partial = { ...packaged };
+    delete partial[key];
+    assert.throws(() => validateMetadata(partial), new RegExp(key));
+    assert.throws(() => validateMetadata({ ...packaged, [key]: false }));
+  }
+  for (const invalid of [null, [], { ...packaged, secret: 'hidden' },
+    { ...packaged, GIT_COMMIT: 'local' }, { ...packaged, FAULT_MODE: '1' }]) {
+    assert.throws(() => validateMetadata(invalid));
+  }
+});
+
+test('App Service supplies the port and platform independently of release identity', () => {
+  const local = readConfig({}, packaged);
+  assert.equal(local.platform, 'Local');
+  for (const slot of ['production', 'staging']) {
+    assert.deepEqual(readConfig({
+      PORT: '9456', WEBSITE_SITE_NAME: 'demo', WEBSITE_SLOT_NAME: slot,
+    }, packaged), { ...local, port: 9456, platform: 'Azure App Service' });
+  }
+});
+
+test('runtime overrides win field by field', () => {
+  assert.deepEqual(readConfig({ APP_VERSION: '4.0.0', APP_ENVIRONMENT: 'test',
+    GIT_COMMIT: 'abc', BUILD_NUMBER: '42', FAULT_MODE: 'true' }, packaged), {
+    port: 8080, platform: 'Local', version: '4.0.0', environment: 'test',
+    gitCommit: 'abc', buildNumber: '42', faultMode: true,
+  });
+  assert.equal(readConfig({ FAULT_MODE: 'true' }, packaged).environment, 'green');
 });

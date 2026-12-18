@@ -1,8 +1,19 @@
 # SwitchLab
 
-SwitchLab demonstrates rollouts, outages, faulty releases and rollback for the Microsoft Champs session **Zero Downtime: Engineering Blue-Green Deployments on Azure**. Stage 02 provides one Express application with three release presets. The browser generates reports on demand. The Stage 03 terminal monitor repeatedly exercises that same feature, and Stage 04 packages each release in Docker.
+SwitchLab demonstrates rollouts, outages, faulty releases and rollback for the Microsoft Champs session **Zero Downtime: Engineering Blue-Green Deployments on Azure**.
 
-## Stage 02 · SwitchLab application
+## Deployment architecture
+
+```text
+GitHub repository → GitHub Actions → Azure App Service (Linux, Node.js 22)
+                                     ├── production (public traffic)
+                                     └── staging (candidate validation)
+                                           ↕ swap with production
+```
+
+The planned workflow builds a source ZIP and deploys it directly to App Service. Azure installs the dependencies. No image build or registry is needed. This stage covers the application and local verification. Azure resources, GitHub Actions and live swaps are future work.
+
+## SwitchLab application
 
 ### Run locally
 
@@ -31,7 +42,7 @@ The server timestamp comes from the release. The last successful request shows w
 
 ### Configuration
 
-`npm start` reads the process environment and uses the defaults below. Each preset uses Node's `--env-file` option with a file in `releases/`. Exported variables take precedence, so clear conflicting values before using presets. For a custom release, copy `.env.example` to `.env`, edit it and run `node --env-file=.env src/server.js`.
+`npm start` reads the process environment and uses the defaults below in a source checkout. Each preset uses Node's `--env-file` option with a file in `releases/`. Exported variables take precedence, so clear conflicting values before using presets. For a custom release, copy `.env.example` to `.env`, edit it and run `node --env-file=.env src/server.js`.
 
 | Variable | Default | Accepted values |
 | --- | --- | --- |
@@ -42,9 +53,63 @@ The server timestamp comes from the release. The last successful request shows w
 | BUILD_NUMBER | local | Build identifier, up to 128 characters |
 | FAULT_MODE | false | Exactly `true` or `false`. Forces report generation to fail when true, independently of the theme. |
 
-Identifiers start with an ASCII letter or digit and can also contain periods, underscores and hyphens. Invalid settings stop startup and identify the offending variable. Supply commit and build values explicitly to display them.
+Identifiers start with an ASCII letter or digit and can also contain periods, underscores and hyphens. Invalid settings stop startup and identify the offending variable. Only use public identifiers. The version API and successful reports display both values.
 
-### HTTP API
+## Package a release
+
+From a Git checkout with Bash, Node.js 22 and Info-ZIP installed, run any of these commands. Packaging works without installing dependencies first.
+
+```sh
+bash scripts/package-release.sh blue
+bash scripts/package-release.sh green
+bash scripts/package-release.sh faulty
+```
+
+| Preset | ZIP | Release | Fault mode |
+| --- | --- | --- | --- |
+| blue | `dist/switchlab-1.0.0.zip` | Blue 1.0.0 | false |
+| green | `dist/switchlab-2.0.0.zip` | Green 2.0.0 | false |
+| faulty | `dist/switchlab-3.0.0.zip` | Red 3.0.0 | true |
+
+Each run stages fresh copies under `dist/` and replaces only the selected ZIP after successful assembly. Inspect with `unzip -l dist/switchlab-2.0.0.zip`. The ZIP root contains exactly these files.
+
+```text
+package.json
+package-lock.json
+release.json
+src/config.js
+src/server.js
+public/index.html
+public/app.js
+public/style.css
+```
+
+The script reads the selected preset and writes its three settings plus the full Git HEAD (`GIT_COMMIT`) and `BUILD_NUMBER` as strings in `release.json`. The build uses `GITHUB_RUN_NUMBER` when available or Unix time in milliseconds locally. ZIPs include working tree edits. Use a clean checkout for builds that must correspond exactly to a commit.
+
+The server validates the complete file before applying per-field process overrides. Missing files allow source and local Docker defaults. Malformed files fail startup. Never set `APP_VERSION`, `APP_ENVIRONMENT`, `GIT_COMMIT`, `BUILD_NUMBER` or `FAULT_MODE` in either Azure slot, including sticky settings. The release travels with the code. After a swap, Green remains Green in production and Blue remains Blue in staging.
+
+## Azure App Service setup for the next stage
+
+Choose a Linux App Service plan supporting [deployment slots](https://learn.microsoft.com/en-us/azure/app-service/deploy-staging-slots), create a staging slot and use the [Node.js 22 runtime](https://learn.microsoft.com/en-us/azure/app-service/configure-language-nodejs) with startup command `npm start`. Node binds to `0.0.0.0` on the supplied `PORT`. No environment file or process manager is required.
+
+Configure both slots for [ZIP deployment with build automation](https://learn.microsoft.com/en-us/azure/app-service/deploy-zip) and swap warm-up.
+
+```text
+SCM_DO_BUILD_DURING_DEPLOYMENT=true
+WEBSITE_SWAP_WARMUP_PING_PATH=/health
+WEBSITE_SWAP_WARMUP_PING_STATUSES=200
+```
+
+Deploy the source ZIP with remote build enabled so dependencies install on Linux. Leave run-from-package disabled. Never upload macOS `node_modules`. Set App Service Health Check to `/health`. Warm-up checks basic request readiness. Red passes because the process can serve requests. A normal pipeline should also require HTTP 200 and a valid success report with a fresh ID from staging's `/api/report` before promoting a release.
+
+### Planned experiments
+
+1. **Traditional deployment** — monitor the production report URL while deploying Green directly over Blue. Record failed probes and latency.
+2. **Blue-green deployment** — restore Blue, deploy Green to staging, verify all four endpoints and swap. Keep monitoring production and confirm both slots' versions afterward.
+3. **Faulty release** — in the isolated demo only, verify that Red passes health and fails the report check in staging. Deliberately bypass the functional gate for this exercise and swap Red into production. Compare the healthy page with failed report requests.
+4. **Emergency rollback** — keep the previous Green build in staging. Swap back immediately, verify a fresh production report and record recovery time. Compare sampled results with the direct deployment.
+
+## HTTP API
 
 Every application response carries `X-App-Version` and `X-App-Environment`, including errors. Responses use `Cache-Control: no-store`.
 
@@ -52,7 +117,7 @@ Every application response carries `X-App-Version` and `X-App-Environment`, incl
 | --- | --- |
 | `GET /` | 200 HTML release display |
 | `GET /health` | 200 JSON with name, version, environment, serverTimestamp, uptimeSeconds and healthy status, even in fault mode |
-| `GET /api/version` | 200 with release metadata in every preset. Its healthy status describes the version endpoint only. |
+| `GET /api/version` | 200 with release, commit, build, uptime, UTC timestamp and platform. Its healthy status describes the version endpoint only. |
 | `GET /api/report` | 200 with a new JSON report or 500 with a structured error when `FAULT_MODE=true`. |
 
 ```sh
@@ -61,6 +126,8 @@ curl -i http://localhost:8080/health
 curl -i http://localhost:8080/api/version
 curl -i http://localhost:8080/api/report
 ```
+
+The UI shows `Azure App Service` when [App Service environment variables](https://learn.microsoft.com/en-us/azure/app-service/reference-app-settings) include a nonempty `WEBSITE_SITE_NAME` or `WEBSITE_INSTANCE_ID`. Otherwise it shows `Local`. The API returns the platform label without exposing the underlying values.
 
 ### Generate System Report
 
@@ -80,7 +147,7 @@ On Red, the page remains connected and shows **Healthy** and **200 OK** alongsid
 }
 ```
 
-## Stage 03 · Terminal availability monitor
+## Terminal availability monitor
 
 Run the monitor from the repository root. It needs Bash 3.2 or later, curl with fractional timeouts, and standard macOS or Linux tools. It runs independently of Node.js and the frontend.
 
@@ -112,12 +179,12 @@ Start both terminals in the repository root. Run `npm ci` once before the rehear
 
 The gap between local server processes demonstrates downtime. Live traffic routing comes in a later stage.
 
-### Azure Container Apps
+### Azure App Service
 
-Replace the example hostname with the application's public ingress FQDN. Use the shared endpoint to observe routing between revisions.
+Replace the example hostname with the actual production hostname. Keep that URL fixed during the swap. Use the staging hostname separately for candidate checks.
 
 ```sh
-bash monitoring/monitor.sh --url https://switchlab.example.azurecontainerapps.io/api/report --interval 0.5 --timeout 3
+bash monitoring/monitor.sh --url https://example.azurewebsites.net/api/report --interval 0.5 --timeout 3
 ```
 
 The URL is visible in the header and shell history. Keep credentials and secrets out of it. Monitor `/api/report` for the demo. A successful `/health` probe only establishes infrastructure health.
@@ -158,7 +225,17 @@ Node’s built-in test runner starts isolated HTTP servers on temporary loopback
 - `node --test tests/server.test.js` checks configuration, frontend assets, headers, caching and all three API endpoints for all three presets.
 - `node --test tests/monitor.test.js` uses local HTTP fixtures to check release transitions, failures, recovery, timeouts, argument validation and shutdown. It requires Bash and curl and uses only built-in Node.js modules.
 
-## Stage 04 · Docker containers
+After generating all three ZIPs, run the integration suite with `unzip`, ports 18691–18693 free and npm registry or cache access.
+
+```sh
+node --test scripts/verify-releases.js
+```
+
+It inspects the file lists, extracts each ZIP separately, runs `npm ci --omit=dev` and `npm start`, and checks status codes, headers and release data with simulated App Service variables. Local tests cannot verify Azure slot swaps.
+
+## Optional local Docker development
+
+Docker is independent of App Service deployment and ZIP packaging.
 
 Run these commands from the repository root with Docker running. The three releases can run side by side on separate loopback ports. Each URL reaches one fixed release, so this exercise does not switch traffic.
 
@@ -181,7 +258,7 @@ The image defaults are Blue with fault mode off. Without build metadata, the com
 
 All five build arguments become runtime defaults. Supply `-e NAME=value` before the image name to override any of them. For example, after cleanup you can run `docker run --rm -p 127.0.0.1:8081:8080 -e FAULT_MODE=true switchlab:1.0.0` to simulate a failure on Blue. The same validation rules apply as in [Configuration](#configuration). Keep credentials out of build arguments and image metadata.
 
-On Apple Silicon, use the native Linux ARM64 Docker engine without a platform override. A future GitHub Actions workflow can supply `GITHUB_SHA` as `GIT_COMMIT` and `GITHUB_RUN_NUMBER` as `BUILD_NUMBER`, targeting `linux/amd64` or another platform supported by the chosen Azure Container Apps environment.
+On Apple Silicon, use the native Linux ARM64 Docker engine without a platform override.
 
 ### Run all three releases
 

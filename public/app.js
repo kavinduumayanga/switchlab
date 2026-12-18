@@ -34,6 +34,7 @@ function displayRelease(data) {
   }
   show('version', 'v' + data.version);
   show('environment', data.environment);
+  show('platform', data.platform || '—');
   show('commit', data.gitCommit);
   show('build', data.buildNumber);
   show('uptime', duration(data.uptimeSeconds));
