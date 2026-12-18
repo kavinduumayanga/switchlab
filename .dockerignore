@@ -1,0 +1,8 @@
+# Only dependency manifests and runtime files belong in the build context.
+**
+!package.json
+!package-lock.json
+!src/*.js
+!public/*.html
+!public/*.css
+!public/*.js
