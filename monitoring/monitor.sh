@@ -6,12 +6,13 @@ export LC_ALL=C
 usage() {
   cat <<'HELP'
 Usage: bash monitoring/monitor.sh [options]
-  --url URL         HTTP(S) endpoint (default http://localhost:8080/api/version)
+  --url URL         HTTP(S) endpoint (default http://localhost:8080/api/report)
   --interval SEC    Delay after each probe (default 0.5)
   --timeout SEC     Maximum request time (default 2)
   --no-color        Disable ANSI colors
   --help            Show this help
 Times accept 0.001 to 86400 seconds with up to three decimal places.
+Default probes measure report generation. Example: bash monitoring/monitor.sh --url http://localhost:8081/api/report
 Press Ctrl+C to stop and print sampled availability.
 HELP
 }
@@ -28,7 +29,7 @@ valid_url() {
   (( 10#$port >= 1 && 10#$port <= 65535 ))
 }
 
-url=http://localhost:8080/api/version
+url=http://localhost:8080/api/report
 interval=0.5
 timeout=2
 color=1

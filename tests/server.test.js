@@ -51,7 +51,7 @@ for (const [release, version, environment, code] of [
   const preset = parseEnv(readFileSync(`releases/${release}.env`, 'utf8'));
   test(`${release} returns release headers on success and errors`, async t => {
     const get = await serve(t, preset);
-    for (const path of ['/', '/health', '/api/version', '/missing']) {
+    for (const path of ['/', '/health', '/api/version', '/api/report', '/missing']) {
       const response = await get(path);
       assert.equal(response.headers.get('x-app-version'), version);
       assert.equal(response.headers.get('x-app-environment'), environment);
@@ -67,18 +67,57 @@ for (const [release, version, environment, code] of [
     assert.equal((await response.json()).status, 'healthy');
   });
 
-  test(`${release} version returns HTTP ${code} and uncached metadata`, async t => {
+  test(`${release} version returns HTTP 200 and uncached metadata`, async t => {
     const get = await serve(t, { ...preset, GIT_COMMIT: 'acf001', BUILD_NUMBER: '51' });
     const response = await get('/api/version');
-    assert.equal(response.status, code);
+    assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     const data = await response.json();
     assert.deepEqual(data, {
       name: 'SwitchLab', version, environment, gitCommit: 'acf001', buildNumber: '51',
-      status: code === 200 ? 'healthy' : 'degraded',
+      status: 'healthy',
       serverTimestamp: new Date(data.serverTimestamp).toISOString(),
       uptimeSeconds: data.uptimeSeconds,
     });
     assert.ok(Number.isInteger(data.uptimeSeconds) && data.uptimeSeconds >= 0);
   });
+
+  test(`${release} report returns HTTP ${code} with uncached release metadata`, async t => {
+    const get = await serve(t, { ...preset, GIT_COMMIT: 'abc123', BUILD_NUMBER: 'local-42' });
+    const start = Date.now();
+    const response = await get('/api/report');
+    assert.equal(response.status, code);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('content-type'), /application\/json/);
+    const data = await response.json();
+    if (code === 500) {
+      assert.deepEqual(data, {
+        status: 'error', code: 'REPORT_GENERATION_FAILED',
+        message: 'Report generation is unavailable for this release.', version, environment,
+      });
+      for (const path of ['/', '/health', '/api/version']) {
+        const available = await get(path);
+        assert.equal(available.status, 200);
+        await available.text();
+      }
+      return;
+    }
+    assert.match(data.reportId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    assert.ok(Date.parse(data.generatedAt) >= start && Date.parse(data.generatedAt) <= Date.now());
+    assert.ok(Number.isInteger(data.serverUptimeSeconds) && data.serverUptimeSeconds >= 0);
+    assert.deepEqual(data, {
+      reportId: data.reportId, applicationName: 'SwitchLab', version, environment,
+      generatedAt: new Date(data.generatedAt).toISOString(), serverUptimeSeconds: data.serverUptimeSeconds,
+      gitCommit: 'abc123', buildNumber: 'local-42', status: 'success',
+    });
+    const next = await (await get('/api/report')).json();
+    assert.equal(next.status, 'success');
+    assert.notEqual(next.reportId, data.reportId);
+  });
 }
+
+test('fault mode controls reports independently of release colour', async t => {
+  const get = await serve(t, { FAULT_MODE: 'true' });
+  assert.equal((await get('/api/report')).status, 500);
+  assert.equal((await get('/api/version')).status, 200);
+});
