@@ -150,3 +150,99 @@ Node’s built-in test runner starts isolated HTTP servers on temporary loopback
 
 - `node --test tests/server.test.js` checks configuration, frontend assets, headers, caching and both API endpoints for all three presets.
 - `node --test tests/monitor.test.js` uses local HTTP fixtures to check release transitions, failures, recovery, timeouts, argument validation and shutdown. It requires Bash and curl and uses only built-in Node.js modules.
+
+## Stage 04 · Docker containers
+
+Run these commands from the repository root with Docker running. The three releases can run side by side on separate loopback ports. Each URL reaches one fixed release, so this exercise does not switch traffic.
+
+### Build the images
+
+The Dockerfile uses `node:22-alpine` and installs production dependencies in `/app` with `npm ci --omit=dev`. Docker can reuse that layer when only application files or release settings change. The build context includes the npm manifests, server JavaScript and browser assets. The monitor runs on the host.
+
+```sh
+commit=$(git rev-parse --short HEAD)
+build=local-$(date -u +%Y%m%d%H%M%S)
+echo "$commit $build"
+docker build --build-arg GIT_COMMIT="$commit" --build-arg BUILD_NUMBER="$build" -t switchlab:1.0.0 .
+docker build --build-arg GIT_COMMIT="$commit" --build-arg BUILD_NUMBER="$build" \
+  --build-arg APP_VERSION=2.0.0 --build-arg APP_ENVIRONMENT=green -t switchlab:2.0.0 .
+docker build --build-arg GIT_COMMIT="$commit" --build-arg BUILD_NUMBER="$build" \
+  --build-arg APP_VERSION=3.0.0 --build-arg APP_ENVIRONMENT=red --build-arg FAULT_MODE=true -t switchlab:3.0.0 .
+```
+
+The image defaults are Blue with fault mode off. Without build metadata, the commit and build number default to `local`. The commands above record the current short Git commit and a shared UTC build identifier. Tags identify images locally. The application reads its release information from environment variables.
+
+All five build arguments become runtime defaults. Supply `-e NAME=value` before the image name to override any of them. For example, after cleanup you can run `docker run --rm -p 127.0.0.1:8081:8080 -e FAULT_MODE=true switchlab:1.0.0` to simulate a failure on Blue. The same validation rules apply as in [Configuration](#configuration). Keep credentials out of build arguments and image metadata.
+
+On Apple Silicon, use the native Linux ARM64 Docker engine without a platform override. A future GitHub Actions workflow can supply `GITHUB_SHA` as `GIT_COMMIT` and `GITHUB_RUN_NUMBER` as `BUILD_NUMBER`, targeting `linux/amd64` or another platform supported by the chosen Azure Container Apps environment.
+
+### Run all three releases
+
+```sh
+docker run -d --name switchlab-blue -p 127.0.0.1:8081:8080 switchlab:1.0.0
+docker run -d --name switchlab-green -p 127.0.0.1:8082:8080 switchlab:2.0.0
+docker run -d --name switchlab-faulty -p 127.0.0.1:8083:8080 switchlab:3.0.0
+```
+
+| Container | Browser URL | Image | Host → container | `/` | `/health` | `/api/version` |
+| --- | --- | --- | --- | --- | --- | --- |
+| switchlab-blue | [Blue](http://localhost:8081) | `switchlab:1.0.0` | 8081 → 8080 | 200 | 200 | 200 |
+| switchlab-green | [Green](http://localhost:8082) | `switchlab:2.0.0` | 8082 → 8080 | 200 | 200 | 200 |
+| switchlab-faulty | [Red](http://localhost:8083) | `switchlab:3.0.0` | 8083 → 8080 | 200 | 200 | 500 |
+
+The server listens on `0.0.0.0` inside the container. The host publishes only to loopback. If you override `PORT`, update the right-hand port in the mapping too.
+
+### Verify health and release headers
+
+Docker runs a Node.js fetch against the internal `/health` endpoint. It expects HTTP 200, with a 10-second interval, a 3-second timeout, a 5-second start period and three retries. Allow the first check to finish. All three should become healthy. The faulty release deliberately keeps infrastructure health green while its application endpoint fails.
+
+```sh
+docker inspect --format '{{.Name}} {{.State.Health.Status}}' switchlab-blue switchlab-green switchlab-faulty
+for port in 8081 8082 8083; do
+  for endpoint in / /health /api/version; do
+    echo "GET localhost:$port$endpoint"
+    curl -sS -D - -o /dev/null "http://localhost:$port$endpoint"
+  done
+  curl -sS "http://localhost:$port/api/version"
+  echo
+done
+```
+
+Check `X-App-Version` and `X-App-Environment` on every response, including Red's HTTP 500. Compare the JSON commit and build fields with the values used during the build.
+
+### Monitor the containers
+
+Use separate terminals or press Ctrl+C for a summary before running the next command.
+
+```sh
+bash monitoring/monitor.sh --url http://localhost:8081/api/version
+bash monitoring/monitor.sh --url http://localhost:8082/api/version
+bash monitoring/monitor.sh --url http://localhost:8083/api/version
+```
+
+Expect successful probes on Blue and Green. Red should report an outage, HTTP 500 and no successful latency samples.
+
+### Inspect the images and processes
+
+```sh
+docker image ls switchlab
+docker image inspect --format '{{index .RepoTags 0}} {{.Os}}/{{.Architecture}} {{.Size}} bytes {{.Config.User}}' \
+  switchlab:1.0.0 switchlab:2.0.0 switchlab:3.0.0
+for name in switchlab-blue switchlab-green switchlab-faulty; do
+  docker exec "$name" id
+  docker exec "$name" npm ls --omit=dev --depth=0
+  docker exec "$name" ls -a /app
+done
+```
+
+The non-root `node` user runs the server directly as PID 1 with `NODE_ENV=production`. Image layers are shared across tags, so adding individual disk usage figures overstates total storage.
+
+### Stop and remove the demo containers
+
+Stop the host monitors with Ctrl+C first. Docker sends SIGTERM to Node. Allow 15 seconds for the application's 10-second shutdown window. Confirm exit code 0 before removing the containers. These commands preserve the images.
+
+```sh
+docker stop -t 15 switchlab-blue switchlab-green switchlab-faulty
+docker inspect --format '{{.Name}} exit={{.State.ExitCode}}' switchlab-blue switchlab-green switchlab-faulty
+docker rm switchlab-blue switchlab-green switchlab-faulty
+```
