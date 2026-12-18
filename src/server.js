@@ -1,5 +1,6 @@
 const express = require('express');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { readConfig } = require('./config');
 
 function createApp(config = readConfig()) {
@@ -29,11 +30,36 @@ function createApp(config = readConfig()) {
   });
 
   app.get('/api/version', (req, res) => {
-    res.status(config.faultMode ? 500 : 200).json({
+    res.json({
       ...snapshot(),
       gitCommit: config.gitCommit,
       buildNumber: config.buildNumber,
-      status: config.faultMode ? 'degraded' : 'healthy',
+      status: 'healthy',
+    });
+  });
+
+  app.get('/api/report', (req, res) => {
+    const { version, environment, gitCommit, buildNumber } = config;
+    if (config.faultMode) {
+      return res.status(500).json({
+        status: 'error',
+        code: 'REPORT_GENERATION_FAILED',
+        message: 'Report generation is unavailable for this release.',
+        version,
+        environment,
+      });
+    }
+    const { name, serverTimestamp, uptimeSeconds } = snapshot();
+    res.json({
+      reportId: randomUUID(),
+      applicationName: name,
+      version,
+      environment,
+      generatedAt: serverTimestamp,
+      serverUptimeSeconds: uptimeSeconds,
+      gitCommit,
+      buildNumber,
+      status: 'success',
     });
   });
 

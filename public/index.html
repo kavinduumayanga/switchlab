@@ -68,11 +68,11 @@
     </section>
     <div class="metrics">
       <section>
-        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Application health</h2>
+        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Infrastructure health</h2>
         <strong id="health">—</strong>
       </section>
       <section>
-        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></svg>HTTP response</h2>
+        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></svg>Version API</h2>
         <strong id="http">—</strong>
       </section>
       <section>
@@ -80,6 +80,33 @@
         <strong id="uptime">—</strong>
       </section>
     </div>
+    <section id="report">
+      <div class="report-bar">
+        <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4"/></svg>System Report</h2>
+        <strong id="report-status" role="status">Not tested</strong>
+        <button id="generate" type="button" disabled>Generate System Report</button>
+      </div>
+      <div id="report-error" role="alert" hidden>
+        <strong>Report generation failed</strong>
+        <div id="reason"></div>
+      </div>
+      <div id="result" hidden>
+        <div class="details">
+          <span>Report ID <b id="report-id"></b></span>
+          <span>Generated at <b id="generated"></b></span>
+          <span>Version <b id="report-version"></b></span>
+          <span>Environment <b id="report-env"></b></span>
+          <span>Server uptime <b id="report-uptime"></b></span>
+          <span>Git commit <b id="report-commit"></b></span>
+          <span>Build number <b id="report-build"></b></span>
+        </div>
+        <div class="actions">
+          <button id="copy" type="button">Copy Report JSON</button>
+          <button id="download" type="button">Download Report JSON</button>
+          <span id="feedback" role="status"></span>
+        </div>
+      </div>
+    </section>
     <dl>
       <div><dt><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M2 12h5m10 0h5"/></svg>Git commit</dt><dd id="commit">—</dd></div>
       <div><dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h15M4 15h15M10 3 7 21M17 3l-3 18"/></svg>Build number</dt><dd id="build">—</dd></div>

@@ -15,13 +15,17 @@ async function listen(server, port = 0) {
   return server.address().port;
 }
 
-async function monitor(t, handler, timeout = '1') {
+async function monitor(t, handler, timeout = '1', useDefault = false) {
   const server = createServer(handler);
   const port = await listen(server);
+
   const dir = mkdtempSync(join(tmpdir(), 'monitor test-'));
+  // Route the unmodified default URL to a test proxy on an ephemeral port.
+  const target = useDefault ? [] : ['--url', `http://127.0.0.1:${port}/api/version`];
+  const proxy = useDefault ? { http_proxy: `http://127.0.0.1:${port}`, no_proxy: '', NO_PROXY: '' } : {};
   const child = spawn('bash', [script, '--no-color', '--interval', '0.08',
-    '--timeout', timeout, '--url', `http://127.0.0.1:${port}/api/version`],
-    { env: { ...process.env, TMPDIR: dir, NO_PROXY: '*', no_proxy: '*' } });
+    '--timeout', timeout, ...target],
+    { env: { ...process.env, TMPDIR: dir, NO_PROXY: '*', no_proxy: '*', ...proxy } });
   let output = '';
   child.stdout.on('data', chunk => { output += chunk; });
   child.stderr.on('data', chunk => { output += chunk; });
@@ -138,4 +142,21 @@ test('invalid or missing arguments and help', () => {
     assert.equal(spawnSync('bash', [script, ...args], { timeout: 2000 }).status, 2);
   }
   assert.match(spawnSync('bash', [script, '--help']).stdout.toString(), /Usage:/);
+});
+
+test('default report probe detects functional failure and recovery', async t => {
+  const url = 'http://localhost:8080/api/report';
+  assert.ok(spawnSync('bash', [script, '--help']).stdout.toString().includes(url));
+  let count = 0;
+  const m = await monitor(t, (req, res) => {
+    assert.equal(req.url, url);
+    if (++count === 2) reply(res, 500, '3.0.0', 'red');
+    else reply(res, 200, '2.0.0', 'green');
+  }, '1', true);
+  await m.until(/SERVICE RECOVERED/);
+  const output = await m.stop();
+  assert.match(output, /OUTAGE DETECTED/);
+  assert.match(output, /500 +red +v3\.0\.0/);
+  assert.match(output, /Failed requests +1\n/);
+  assert.match(output, /Release changes +2/);
 });

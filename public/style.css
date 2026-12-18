@@ -70,7 +70,8 @@ h2, dt { font-size: 17px; color: var(--label); font-weight: 500; margin: 0 }
 .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px }
 .metrics section { padding: 26px 30px }
 .metrics strong { display: block; margin-top: 12px; font-size: clamp(28px, 3.2vw, 42px); letter-spacing: -.04em; font-weight: 600 }
-#health, body[data-state=error] #http { color: var(--state) }
+#health[data-ok=true], #report[data-state=success] #report-status { color: var(--good) }
+#health[data-ok=false], body[data-state=error] #http, #report[data-state=error] #report-status { color: var(--bad) }
 dl { display: grid; grid-template-columns: 45% 55%; margin: 0; padding: 8px 0 }
 dl div { margin: 0 30px; padding: 20px 0; display: flex; justify-content: space-between; gap: 10px; align-items: center }
 dl div:nth-child(2) { grid-area: 2 / 1 }
@@ -109,4 +110,36 @@ dt svg { flex: none; color: #869bb9 }
 }
 @media (prefers-reduced-motion: reduce) {
   .hero, .platform { transition: none }
+}
+
+#report { padding: 20px 30px; min-width: 0 }
+.report-bar, .actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
+.report-bar h2 { color: inherit; font-size: 21px; font-weight: 600 }
+.report-bar svg { color: var(--bright) }
+#report-status { color: var(--label); font-weight: 500 }
+button {
+  border-radius: 10px; border: 1px solid #46566e; background: #182537;
+  font: inherit; font-size: 16px; font-weight: 600; color: inherit;
+  padding: 10px 16px; cursor: pointer;
+}
+#generate { margin-left: auto; background: var(--bright); color: #071322; border-color: transparent }
+button:disabled { cursor: wait; opacity: .7 }
+button:hover:enabled { filter: brightness(1.12) }
+#report-error { margin-top: 16px; color: #ffd2d4; background: #351921; border: 1px solid #a84250; border-radius: 12px; padding: 16px }
+#report-error strong { color: var(--bad) }
+.details {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px; border-top: 1px solid var(--border); margin: 18px 0;
+  padding-top: 16px; color: var(--label); font-size: 15px;
+}
+.details span:first-child, .details span:nth-child(2) { grid-column: span 2 }
+.details b { display: block; color: white; font: 16px/1.6 ui-monospace, monospace; overflow-wrap: anywhere }
+@media (max-width: 900px) {
+  #report { padding: 16px }
+  .details { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .report-bar, .actions { gap: 10px }
+}
+@media (max-width: 660px) {
+  #generate, .actions button { width: 100% }
+  .report-bar h2 { font-size: 18px }
 }
